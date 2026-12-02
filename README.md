@@ -3,6 +3,9 @@
 A production-ready Retrieval-Augmented Generation (RAG) system
 that lets you chat with your own PDF documents using AI.
 
+**Live demo:** https://rag-chatbot-rishichamp.onrender.com  
+(free tier: the first visit after 15 idle minutes takes about a minute to wake up)
+
 ## What It Does
 
 Upload any PDF → Ask questions in natural language → Get grounded
