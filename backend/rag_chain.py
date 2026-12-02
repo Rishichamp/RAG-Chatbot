@@ -3,6 +3,7 @@ rag_chain.py  —  Phase 5: RAG Chain + Conversation Memory
 """
 
 import os
+import re
 import sys
 import time
 import warnings
@@ -135,6 +136,26 @@ def call_llm_safe(llm, prompt: str, delay: float = LLM_CALL_DELAY) -> str:
         raise
 
 
+# "(Source 2)", "(Sources 1 and 3)", "Source 1, 2", "Sources 1-3"
+_CITATION = re.compile(
+    r"\bSources?\s+(\d+(?:\s*(?:,|;|&|and|or|-|–|to)\s*(?:Sources?\s+)?\d+)*)",
+    re.IGNORECASE,
+)
+
+
+def _cited_numbers(answer: str) -> List[int]:
+    """Source numbers cited in the answer, in order of first mention."""
+    numbers = []
+    for group in _CITATION.findall(answer):
+        for part in re.split(r"\s*(?:,|;|&|\band\b|\bor\b)\s*", group, flags=re.IGNORECASE):
+            ends = [int(n) for n in re.findall(r"\d+", part)]
+            if len(ends) == 2 and re.search(r"-|–|\bto\b", part) and 0 < ends[1] - ends[0] < 20:
+                numbers.extend(range(ends[0], ends[1] + 1))
+            else:
+                numbers.extend(ends)
+    return numbers
+
+
 # ─────────────────────────────────────────────────────────────
 # RAG Chain
 # ─────────────────────────────────────────────────────────────
@@ -211,6 +232,19 @@ class RAGChain:
                 })
         return sources
 
+    def _cited_sources(self, answer: str, docs: List[Document]) -> List[Dict]:
+        """Sources the answer actually cites as (Source N), in cited order.
+
+        The context labels each passage [Source i: ...]; listing all retrieved
+        passages made visitors think every one was used. Numbers outside
+        1..len(docs) are ignored; no citation gives an empty list.
+        """
+        order = []
+        for i in _cited_numbers(answer):
+            if 1 <= i <= len(docs) and i not in order:
+                order.append(i)
+        return self._extract_sources([docs[i - 1] for i in order])
+
     def ask(self, question: str, memory: "ConversationMemory | None" = None) -> Dict:
         """Full RAG pipeline for one question.
 
@@ -243,8 +277,8 @@ class RAGChain:
         # 5. Generate answer
         answer = call_llm_safe(self.llm, full_prompt)
 
-        # 6. Extract sources
-        sources = self._extract_sources(docs)
+        # 6. Keep only the sources the answer cites
+        sources = self._cited_sources(answer, docs)
 
         # 7. Save to memory
         memory.add(question, answer)

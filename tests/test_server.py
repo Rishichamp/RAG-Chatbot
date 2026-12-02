@@ -417,3 +417,53 @@ def test_chats_read_five_passages(monkeypatch):
     monkeypatch.setattr(rag_chain.RAGChain, "__init__", lambda self, **kw: seen.update(kw))
     server.build_chain(["chunk"], "doc.pdf")
     assert seen["top_k"] == 5 and seen["vectorstore"] == "index"
+
+
+# ── Sources list shows only what the answer cites ─────────────
+
+def _chain_answering(monkeypatch, answer, docs):
+    import rag_chain
+
+    monkeypatch.setattr(rag_chain, "call_llm_safe", lambda llm, prompt, delay=0: answer)
+    monkeypatch.setattr(rag_chain, "hybrid_search", lambda **kw: docs)
+    chain = RAGChain.__new__(RAGChain)
+    chain.memory, chain.domain, chain.top_k, chain.chunks, chain.vectorstore, chain.llm = (
+        ConversationMemory(), "x", 5, [], None, None)
+    return chain.ask("q", memory=ConversationMemory())
+
+
+def _sections(*pages):
+    from langchain_core.documents import Document
+    return [Document(page_content=f"text of section {p}",
+                     metadata={"source": "p.docx", "page": p - 1, "unit": "section"})
+            for p in pages]
+
+
+def test_only_cited_sources_are_returned_in_cited_order(monkeypatch):
+    docs = _sections(2, 4, 5, 1, 3)               # retrieved order: Source 1 = section 2 ...
+    r = _chain_answering(monkeypatch, "The CFO (Source 3). Also X (Sources 1 and 3).", docs)
+    assert [s["page"] for s in r["sources"]] == [5, 2]
+    assert set(r["sources"][0]) == {"file", "page", "unit", "preview"}
+    assert r["sources"][0]["unit"] == "section"
+    assert r["chunks_used"] == 5
+
+    r = _chain_answering(monkeypatch, "A (Source 4, 2) and B (Sources 1-2).", docs)
+    assert [s["page"] for s in r["sources"]] == [1, 4, 2]
+
+
+def test_answer_without_citation_has_no_sources(monkeypatch):
+    r = _chain_answering(monkeypatch, "I don't have that information in the provided documents.",
+                         _sections(1, 2))
+    assert r["sources"] == [] and r["chunks_used"] == 2
+
+
+def test_out_of_range_citations_are_ignored(monkeypatch):
+    r = _chain_answering(monkeypatch, "Yes (Source 0). No (Source 7). Maybe (Source 2).", _sections(1, 2))
+    assert [s["page"] for s in r["sources"]] == [2]
+
+
+def test_same_page_cited_twice_is_listed_once(monkeypatch):
+    from langchain_core.documents import Document
+    docs = [Document(page_content=t, metadata={"source": "h.pdf", "page": 0}) for t in ("a", "b")]
+    r = _chain_answering(monkeypatch, "A (Source 1). B (Source 2).", docs)
+    assert r["sources"] == [{"file": "h.pdf", "page": 1, "unit": "page", "preview": "a..."}]
