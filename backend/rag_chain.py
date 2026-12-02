@@ -143,17 +143,64 @@ _CITATION = re.compile(
 )
 
 
+def _numbers_in(group: str) -> List[int]:
+    """"1, 3 and 5" -> [1, 3, 5]; "2 to 4" -> [2, 3, 4]."""
+    numbers = []
+    for part in re.split(r"\s*(?:,|;|&|\band\b|\bor\b)\s*", group, flags=re.IGNORECASE):
+        ends = [int(n) for n in re.findall(r"\d+", part)]
+        if len(ends) == 2 and re.search(r"-|–|\bto\b", part) and 0 < ends[1] - ends[0] < 20:
+            numbers.extend(range(ends[0], ends[1] + 1))
+        else:
+            numbers.extend(ends)
+    return numbers
+
+
 def _cited_numbers(answer: str) -> List[int]:
     """Source numbers cited in the answer, in order of first mention."""
-    numbers = []
-    for group in _CITATION.findall(answer):
-        for part in re.split(r"\s*(?:,|;|&|\band\b|\bor\b)\s*", group, flags=re.IGNORECASE):
-            ends = [int(n) for n in re.findall(r"\d+", part)]
-            if len(ends) == 2 and re.search(r"-|–|\bto\b", part) and 0 < ends[1] - ends[0] < 20:
-                numbers.extend(range(ends[0], ends[1] + 1))
-            else:
-                numbers.extend(ends)
-    return numbers
+    return [n for group in _CITATION.findall(answer) for n in _numbers_in(group)]
+
+
+def _location(doc: Document, with_file: bool) -> tuple:
+    """(file or "", "section"/"page", number) of a passage, as the Sources line shows it."""
+    unit = "section" if doc.metadata.get("unit") == "section" else "page"
+    name = os.path.basename(doc.metadata.get("source", "unknown")) if with_file else ""
+    return name, unit, int(doc.metadata.get("page", 0)) + 1
+
+
+def _join(items: List[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _label(locations: List[tuple]) -> str:
+    """[("", "section", 2), ("", "section", 4)] -> "sections 2 and 4"."""
+    if len({(f, u) for f, u, _ in locations}) == 1:
+        file, unit, _ = locations[0]
+        nums = [str(n) for _, _, n in locations]
+        word = unit + ("s" if len(nums) > 1 else "")
+        return f"{file} {word} {_join(nums)}".strip()
+    return _join([f"{f} {u} {n}".strip() for f, u, n in locations])
+
+
+def name_cited_sections(answer: str, docs: List[Document]) -> str:
+    """Rewrites "(Source 1)" as "(section 4)" or "(page 2)".
+
+    "Source N" is only the passage's place in this question's search results,
+    so it meant nothing to readers and did not match the Sources line. The
+    file name is added only when the passages come from more than one file.
+    Citations that name no retrieved passage are left as written.
+    """
+    with_file = len({d.metadata.get("source") for d in docs}) > 1
+
+    def replace(match):
+        locations = []
+        for i in _numbers_in(match.group(1)):
+            if 1 <= i <= len(docs):
+                loc = _location(docs[i - 1], with_file)
+                if loc not in locations:
+                    locations.append(loc)
+        return _label(locations) if locations else match.group(0)
+
+    return _CITATION.sub(replace, answer)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -279,6 +326,7 @@ class RAGChain:
 
         # 6. Keep only the sources the answer cites
         sources = self._cited_sources(answer, docs)
+        answer  = name_cited_sections(answer, docs)
 
         # 7. Save to memory
         memory.add(question, answer)

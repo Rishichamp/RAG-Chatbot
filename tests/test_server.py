@@ -467,3 +467,21 @@ def test_same_page_cited_twice_is_listed_once(monkeypatch):
     docs = [Document(page_content=t, metadata={"source": "h.pdf", "page": 0}) for t in ("a", "b")]
     r = _chain_answering(monkeypatch, "A (Source 1). B (Source 2).", docs)
     assert r["sources"] == [{"file": "h.pdf", "page": 1, "unit": "page", "preview": "a..."}]
+
+
+def test_answer_names_sections_instead_of_source_numbers(monkeypatch):
+    docs = _sections(2, 4, 5, 1, 3)               # Source 1 = section 2, Source 3 = section 5
+    r = _chain_answering(monkeypatch, "The CFO (Source 1). Hotels (Sources 3 and 1). Odd (Source 9).", docs)
+    assert r["answer"] == "The CFO (section 2). Hotels (sections 5 and 2). Odd (Source 9)."
+
+
+def test_answer_names_pages_and_files(monkeypatch):
+    from langchain_core.documents import Document
+    one_pdf = [Document(page_content="a", metadata={"source": "h.pdf", "page": p}) for p in (1, 0)]
+    r = _chain_answering(monkeypatch, "Leave (Source 1, 2).", one_pdf)
+    assert r["answer"] == "Leave (pages 2 and 1)."
+
+    two_files = [Document(page_content="a", metadata={"source": "data/h.pdf", "page": 0}),
+                 Document(page_content="b", metadata={"source": "p.docx", "page": 2, "unit": "section"})]
+    r = _chain_answering(monkeypatch, "Both (Sources 1 and 2).", two_files)
+    assert r["answer"] == "Both (h.pdf page 1 and p.docx section 3)."
