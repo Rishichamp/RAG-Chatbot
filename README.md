@@ -1,6 +1,6 @@
 # RAG Chatbot — Chat With Your Own Document
 
-A Retrieval-Augmented Generation (RAG) app: upload a PDF or TXT, ask questions in
+A Retrieval-Augmented Generation (RAG) app: upload a PDF, Word (.docx) or TXT file, ask questions in
 plain language, and get answers grounded **only** in that document, with page
 citations.
 
@@ -10,8 +10,8 @@ citations.
 ## How it works for a visitor
 
 1. Open the app and click **+ New chat**.
-2. Upload **one** PDF or TXT file. The chat builds its own search index for that
-   file only.
+2. Upload **one** PDF, Word (.docx) or TXT file. The chat builds its own search
+   index for that file only.
 3. Ask questions. Answers come only from that document, with page citations.
 4. To use a different document, start a **new chat**. A chat that already has a
    document refuses a second upload.
@@ -38,9 +38,10 @@ resets when the server restarts.
 ## Architecture
 
 ```
-Uploaded PDF / TXT (one per chat)
+Uploaded PDF / DOCX / TXT (one per chat)
   ↓
-DocumentIngester      (PyPDF, read in memory → overlapping chunks)
+DocumentIngester      (PyPDF / python-docx, read in memory → overlapping chunks;
+                       PDF pages joined so sentences survive page breaks)
   ↓
 FAISS index           (Gemini embeddings, built for this chat only)
   ↓
@@ -58,7 +59,8 @@ FastAPI server        (web chat page + REST endpoints)
 - **Multi-turn Memory** — remembers the last 5 turns of each chat
 - **Question Condensation** — rewrites follow-ups as standalone questions
 - **Hallucination Prevention** — the LLM may only use the document's context
-- **Source Citations** — every answer cites file name and page number
+- **Source Citations** — every answer cites file name and page (PDF) or section (Word)
+- **Word files** — paragraphs and tables are read; each heading starts a new section
 - **Abuse limits** — file size, document length, uploads and questions per hour
 - **Clear errors** — quota, wrong model name or bad key are reported as such
 
@@ -124,6 +126,15 @@ python backend/vectorstore.py
 python backend/chat_cli.py
 ```
 
+## Try it with the sample files
+
+| File | Good questions (expected answer) |
+|------|------|
+| `data/sample_docs/company_handbook.pdf` | How many days of annual leave? (20) · Can unused leave be carried forward? (yes, up to 10 days) · How much sick leave? (10 days) |
+| `data/test_docs/travel_policy.docx` | Daily meal allowance for international trips? (USD 75) · for domestic trips? (USD 40) · When is business class allowed? (flights over 8 hours, with director approval) · Hotel limit in London? (GBP 220) · Company stock price? (not in the document) |
+
+Rebuild the Word file any time with `python backend/create_sample_docx.py`.
+
 ## Deploy on Render (free)
 
 `render.yaml` is a Render Blueprint, so Render reads all settings from it.
@@ -163,7 +174,7 @@ Set them in `.env` locally, or in Render's **Environment** tab.
 | GET | `/status` | Limits, active chats, and whether an API key is set |
 | POST | `/chats` | Start a new chat → `{"chat_id": "..."}` |
 | GET | `/chats/{chat_id}` | Chat info: document name and history |
-| POST | `/chats/{chat_id}/document` | Upload the chat's one PDF/TXT (409 if it already has one) |
+| POST | `/chats/{chat_id}/document` | Upload the chat's one PDF/DOCX/TXT (409 if it already has one) |
 | POST | `/chats/{chat_id}/messages` | Ask: `{"question": "..."}` (409 until a document is uploaded) |
 | DELETE | `/chats/{chat_id}` | Delete a chat and its index |
 
@@ -193,14 +204,16 @@ RAG-Chatbot/
 ├── backend/
 │   ├── server.py            # FastAPI server: one document per chat
 │   ├── static/index.html    # Web chat page
-│   ├── ingester.py          # PDF/TXT loading and chunking
+│   ├── ingester.py          # PDF/DOCX/TXT loading and chunking
 │   ├── vectorstore.py       # FAISS index (Gemini embeddings)
 │   ├── retriever.py         # BM25 + FAISS hybrid search (RRF)
 │   ├── rag_chain.py         # RAG pipeline, memory, error messages
 │   ├── chat_cli.py          # Terminal chat over data/sample_docs
 │   ├── test_setup.py        # Environment and API key check
-│   └── create_sample_pdf.py # Sample handbook generator
-├── data/sample_docs/        # Sample document for the terminal chat
+│   ├── create_sample_pdf.py # Sample handbook generator
+│   └── create_sample_docx.py# Sample Word file generator
+├── data/sample_docs/        # Sample handbook (also used by the terminal chat)
+├── data/test_docs/          # Sample Word file for testing uploads
 ├── tests/                   # API tests (no API key needed)
 ├── .env.example             # Settings template → copy to .env
 ├── render.yaml              # Render deploy blueprint

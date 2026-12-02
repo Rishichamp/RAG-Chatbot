@@ -242,7 +242,7 @@ def test_page_and_health(client):
     assert client.get("/health").json() == {"status": "ok"}
     page = client.get("/")
     assert page.status_code == 200 and "New chat" in page.text
-    assert client.get("/status").json()["allowed_types"] == [".pdf", ".txt"]
+    assert client.get("/status").json()["allowed_types"] == [".docx", ".pdf", ".txt"]
 
 
 def test_pdf_pages_keep_page_numbers():
@@ -310,3 +310,110 @@ def test_llm_errors_are_reported_clearly(client, monkeypatch):
     assert upload(client, a, "a.txt", b"text").status_code == 200
     r = ask(client, a, "hi")
     assert r.status_code == 503 and "quota" in r.json()["detail"]
+
+
+# ── Word (.docx) uploads ──────────────────────────────────────
+
+def make_docx(sections) -> bytes:
+    """sections: list of (heading, [paragraphs], [table rows] or None)."""
+    from io import BytesIO
+    from docx import Document as Docx
+
+    doc = Docx()
+    for heading, paragraphs, rows in sections:
+        doc.add_heading(heading, level=1)
+        for text in paragraphs:
+            doc.add_paragraph(text)
+        if rows:
+            table = doc.add_table(rows=0, cols=len(rows[0]))
+            for row in rows:
+                for cell, value in zip(table.add_row().cells, row):
+                    cell.text = value
+    buf = BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+def test_docx_upload_reads_paragraphs_and_tables(client):
+    data = make_docx([
+        ("Allowances", ["Meal allowance depends on the trip."],
+         [["Trip type", "Per day"], ["Domestic", "USD 40"], ["International", "USD 75"]]),
+        ("Claims", ["Submit claims within 30 days."], None),
+    ])
+    a = new_chat(client)
+    r = upload(client, a, "policy.docx", data, DOCX_MIME)
+    assert r.status_code == 200, r.text
+    assert r.json()["document"] == "policy.docx"
+    answer = ask(client, a, "allowance?").json()["answer"]
+    assert "International | USD 75" in answer       # table rows kept as text
+    assert "within 30 days" in answer
+
+
+def test_docx_sections_are_cited_as_sections():
+    from ingester import DocumentIngester
+
+    data = make_docx([("First", ["alpha text"], None), ("Second", ["beta text"], None)])
+    ing = DocumentIngester()
+    chunks = ing.split(ing.load_bytes("p.docx", data))
+    assert [(c.metadata["unit"], c.metadata["page"]) for c in chunks] == [("section", 0), ("section", 1)]
+    assert "alpha" in chunks[0].page_content and "beta" in chunks[1].page_content
+
+    chain = RAGChain.__new__(RAGChain)
+    sources = chain._extract_sources(chunks)
+    assert sources[1]["unit"] == "section" and sources[1]["page"] == 2
+
+
+def test_fake_or_oversized_docx_is_refused(client, monkeypatch):
+    a = new_chat(client)
+    assert upload(client, a, "x.docx", b"not a zip", DOCX_MIME).status_code == 400
+    assert upload(client, a, "x.docx", b"PK\x03\x04broken", DOCX_MIME).status_code == 400
+
+    from ingester import DocumentIngester
+    limit = DocumentIngester.DOCX_MAX_UNPACKED_BYTES
+    monkeypatch.setattr(DocumentIngester, "DOCX_MAX_UNPACKED_BYTES", 100)   # "zip bomb" guard
+    data = make_docx([("Big", ["x" * 500], None)])
+    assert upload(client, a, "big.docx", data, DOCX_MIME).status_code == 400
+    monkeypatch.setattr(DocumentIngester, "DOCX_MAX_UNPACKED_BYTES", limit)
+    assert upload(client, a, "ok.docx", data, DOCX_MIME).status_code == 200  # the chat slot is still free
+
+
+def test_sample_docx_in_repo_is_readable():
+    from ingester import DocumentIngester
+
+    path = Path(__file__).resolve().parents[1] / "data" / "test_docs" / "travel_policy.docx"
+    docs = DocumentIngester().load_bytes(path.name, path.read_bytes())
+    text = "\n".join(d.page_content for d in docs)
+    assert "International | USD 75 | USD 20" in text
+    assert "GBP 220 in London" in text
+
+
+# ── Chunking keeps sentences whole across page breaks ─────────
+
+def test_sentence_over_a_page_break_stays_in_one_chunk():
+    """The sample handbook breaks "Sick leave is provided / separately at 10
+    days per year" across pages 1-2. Split page by page, the model read
+    "10 days" as the annual leave; joined, the facts stay together."""
+    from ingester import DocumentIngester
+
+    path = Path(__file__).resolve().parents[1] / "data" / "sample_docs" / "company_handbook.pdf"
+    ing = DocumentIngester()
+    chunks = ing.split(ing.load_bytes(path.name, path.read_bytes()))
+    leave = [c for c in chunks if "Sick leave is provided separately at 10 days per year" in c.page_content]
+    assert leave, "the sick-leave sentence was cut at the page break"
+    assert "20 days of paid annual leave" in leave[0].page_content
+    assert "carried forward" in leave[0].page_content
+    assert leave[0].metadata["page"] == 0          # cited from the page it starts on
+
+
+def test_chats_read_five_passages(monkeypatch):
+    """build_chain asks for 5 passages per question (3 missed the right one)."""
+    seen = {}
+    monkeypatch.setenv("GOOGLE_API_KEY", "test")
+    monkeypatch.setattr(server, "_faiss_from_documents", lambda chunks, emb: "index")
+    import rag_chain
+    monkeypatch.setattr(rag_chain.RAGChain, "__init__", lambda self, **kw: seen.update(kw))
+    server.build_chain(["chunk"], "doc.pdf")
+    assert seen["top_k"] == 5 and seen["vectorstore"] == "index"

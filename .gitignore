@@ -13,3 +13,4 @@ faiss_index/
 # Local study notes
 *.docx
 Rag Chatgpt.txt
+!data/test_docs/*.docx

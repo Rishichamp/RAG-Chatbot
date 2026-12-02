@@ -27,10 +27,17 @@ from retriever import hybrid_search
 
 SYSTEM_PROMPT = """You are a helpful assistant for {domain}.
 Answer the user's question using ONLY the information provided in the context below.
-If the answer is not in the context, say exactly:
-"I don't have that information in the provided documents."
+Rules:
+- Read every source before answering; the answer may be in any of them, or
+  need details from several.
+- Use the passage that is about exactly what was asked. Do not mix up similar
+  things (for example annual leave vs. sick leave, or two different fees).
+- Copy numbers, dates, names and amounts exactly as written in the context.
+- After each fact, name its source, e.g. (Source 2).
+- If the answer is not in the context, say exactly:
+  "I don't have that information in the provided documents."
 Do NOT make up information. Do NOT use your training knowledge.
-Be concise and cite relevant details from the context.
+Be concise.
 
 Context:
 {context}
@@ -179,8 +186,9 @@ class RAGChain:
         for i, doc in enumerate(docs, 1):
             source = os.path.basename(doc.metadata.get("source", "unknown"))
             page   = int(doc.metadata.get("page", 0)) + 1
+            unit   = "Section" if doc.metadata.get("unit") == "section" else "Page"
             parts.append(
-                f"[Source {i}: {source}, Page {page}]\n"
+                f"[Source {i}: {source}, {unit} {page}]\n"
                 f"{doc.page_content.strip()}"
             )
         return "\n\n".join(parts)
@@ -197,6 +205,8 @@ class RAGChain:
                 sources.append({
                     "file":    source,
                     "page":    page,
+                    # "section" for Word files (no fixed pages), else "page"
+                    "unit":    doc.metadata.get("unit", "page"),
                     "preview": doc.page_content[:120].strip() + "...",
                 })
         return sources

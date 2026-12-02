@@ -15,7 +15,7 @@ Endpoints:
   GET    /status                   → server limits and active chat count
   POST   /chats                    → start a new chat
   GET    /chats/{chat_id}          → chat info and history
-  POST   /chats/{chat_id}/document → upload the chat's one document (PDF/TXT)
+  POST   /chats/{chat_id}/document → upload the chat's one document (PDF/DOCX/TXT)
   POST   /chats/{chat_id}/messages → ask a question about that document
   DELETE /chats/{chat_id}          → delete a chat and its index
 
@@ -68,7 +68,7 @@ MAX_CHATS            = _env_int("MAX_CHATS", 100)            # oldest chats are 
 CHAT_TTL_SECONDS     = _env_int("CHAT_TTL_MINUTES", 120) * 60  # idle chats expire
 UPLOADS_PER_HOUR_IP  = _env_int("UPLOADS_PER_HOUR_PER_IP", 10)
 MESSAGES_PER_HOUR_IP = _env_int("MESSAGES_PER_HOUR_PER_IP", 60)
-ALLOWED_SUFFIXES     = {".pdf", ".txt"}
+ALLOWED_SUFFIXES     = {".pdf", ".docx", ".txt"}
 STATIC_DIR           = Path(__file__).parent / "static"
 
 CHAT_ID_PATTERN = r"^[A-Za-z0-9_-]{20,64}$"
@@ -202,7 +202,7 @@ def build_chain(chunks: list, document_name: str):
         vectorstore=store,
         domain=f'the uploaded document "{document_name}"',
         memory_window=5,
-        top_k=3,
+        top_k=5,   # 5 passages: a fact and its look-alike (e.g. two kinds of leave) both fit
     )
 
 
@@ -290,7 +290,7 @@ def delete_chat(chat_id: str = ChatId):
 @app.post("/chats/{chat_id}/document")
 def upload_document(request: Request, chat_id: str = ChatId, file: UploadFile = File(...)):
     """
-    Uploads the chat's ONE document (PDF or TXT). A chat that already has a
+    Uploads the chat's ONE document (PDF, DOCX or TXT). A chat that already has a
     document refuses another one (409): start a new chat for a new document.
     """
     chat = chats.get(chat_id)
@@ -298,13 +298,15 @@ def upload_document(request: Request, chat_id: str = ChatId, file: UploadFile = 
     name   = Path(file.filename or "").name
     suffix = Path(name).suffix.lower()
     if not name or suffix not in ALLOWED_SUFFIXES:
-        raise HTTPException(400, f"Unsupported file type: {suffix or '(none)'}. Use PDF or TXT.")
+        raise HTTPException(400, f"Unsupported file type: {suffix or '(none)'}. Use PDF, DOCX or TXT.")
 
     contents = file.file.read(MAX_UPLOAD_BYTES + 1)
     if len(contents) > MAX_UPLOAD_BYTES:
         raise HTTPException(413, f"File is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
     if suffix == ".pdf" and not contents.startswith(b"%PDF-"):
         raise HTTPException(400, "That file is not a valid PDF.")
+    if suffix == ".docx" and not contents.startswith(b"PK\x03\x04"):
+        raise HTTPException(400, "That file is not a valid Word (.docx) file.")
     if suffix == ".txt":
         try:
             contents.decode("utf-8")

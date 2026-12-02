@@ -121,7 +121,7 @@ function addMessage(role, text, sources) {
   if (sources && sources.length) {
     const s = document.createElement("div");
     s.className = "src";
-    s.textContent = "Sources: " + sources.map((x) => `${x.file} p.${x.page}`).join(", ");
+    s.textContent = "Sources: " + sources.map((x) => `${x.file} ${x.unit === "section" ? "section" : "p."} ${x.page}`).join(", ");
     div.appendChild(s);
   }
   $("messages").appendChild(div);
@@ -136,7 +136,7 @@ function render() {
     $("title").textContent = "Start a new chat to upload a document.";
     $("ask").hidden = true;
     const n = document.createElement("div"); n.className = "notice";
-    n.textContent = "Click “+ New chat”, upload one PDF or TXT file, then ask questions about it.";
+    n.textContent = "Click “+ New chat”, upload one PDF, Word or TXT file, then ask questions about it.";
     box.appendChild(n);
     return;
   }
@@ -144,10 +144,10 @@ function render() {
     $("title").textContent = "New chat — upload one document to begin.";
     $("ask").hidden = true;
     const up = document.createElement("div"); up.id = "upload";
-    up.innerHTML = "<h3>Upload one document</h3><p>PDF or TXT. This chat will answer only from it. " +
+    up.innerHTML = "<h3>Upload one document</h3><p>PDF, Word (.docx) or TXT. This chat will answer only from it. " +
       "To use a different document later, start a new chat.</p>";
     const input = document.createElement("input");
-    input.type = "file"; input.accept = ".pdf,.txt"; input.id = "file";
+    input.type = "file"; input.accept = ".pdf,.docx,.txt"; input.id = "file";
     const status = document.createElement("p"); status.id = "uploadStatus";
     input.onchange = () => input.files[0] && uploadFile(input.files[0], status, input);
     up.append(input, status); box.appendChild(up);
