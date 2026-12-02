@@ -291,3 +291,22 @@ def test_chain_searches_only_its_own_chunks(monkeypatch):
         ConversationMemory(), "x", 3, mine_chunks, mine_index, None)
     chain.ask("q", memory=ConversationMemory())
     assert seen["chunks"] is mine_chunks and seen["vectorstore"] is mine_index
+
+
+def test_llm_errors_are_reported_clearly(client, monkeypatch):
+    """A failing Gemini call tells the visitor why (quota, model, key), never a raw trace."""
+    from rag_chain import describe_llm_error
+
+    assert "quota" in describe_llm_error(Exception("429 RESOURCE_EXHAUSTED"))
+    assert "not found" in describe_llm_error(Exception("404 NOT_FOUND models/x"))
+    assert "key" in describe_llm_error(Exception("400 API_KEY_INVALID"))
+
+    class Failing(FakeChain):
+        def ask(self, question, memory):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED quota exceeded")
+
+    monkeypatch.setattr(server, "build_chain", lambda chunks, name: Failing(chunks, name))
+    a = new_chat(client)
+    assert upload(client, a, "a.txt", b"text").status_code == 200
+    r = ask(client, a, "hi")
+    assert r.status_code == 503 and "quota" in r.json()["detail"]

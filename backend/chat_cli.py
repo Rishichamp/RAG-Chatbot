@@ -21,13 +21,13 @@ load_dotenv()
 sys.path.append(os.path.dirname(__file__))
 from ingester import DocumentIngester
 from vectorstore import VectorStoreManager
-from rag_chain import RAGChain
+from rag_chain import RAGChain, GEMINI_MODEL, LLM_CALL_DELAY, describe_llm_error
 
 
 def print_banner():
     print("\n" + "=" * 55)
     print("  RAG Chatbot — TechCorp Knowledge Base")
-    print("  Powered by Gemini 2.5 Flash + FAISS + BM25")
+    print(f"  Powered by {GEMINI_MODEL} + FAISS + BM25")
     print("=" * 55)
     print("  Type your question and press Enter.")
     print("  Commands: 'clear' | 'quit' | 'help'")
@@ -63,7 +63,7 @@ def main():
     )
 
     print("  Knowledge base ready. Ask your first question!\n")
-    print("  Note: 12 second delay between answers (free API tier)\n")
+    print(f"  Note: {LLM_CALL_DELAY:g} second pause before each AI call (free API tier)\n")
 
     # ── Chat loop ─────────────────────────────────────────────
     while True:
@@ -99,11 +99,7 @@ def main():
             result = chain.ask(user_input)
             print_answer(result)
         except Exception as e:
-            msg = str(e)
-            if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-                print("  Rate limit hit. Wait 1 minute and try again.\n")
-            else:
-                print(f"  Error: {msg[:100]}\n")
+            print(f"  Error: {describe_llm_error(e)}.\n")
 
 
 if __name__ == "__main__":

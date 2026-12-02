@@ -48,7 +48,7 @@ from pydantic import BaseModel, Field
 
 sys.path.append(os.path.dirname(__file__))
 from ingester import DocumentIngester
-from rag_chain import ConversationMemory
+from rag_chain import ConversationMemory, describe_llm_error
 
 
 # ─────────────────────────────────────────────────────────────
@@ -335,9 +335,10 @@ def upload_document(request: Request, chat_id: str = ChatId, file: UploadFile = 
         try:
             chain = build_chain(chunks, name)
         except Exception as e:
-            print(f"Indexing failed: {e}")
-            raise HTTPException(503, "Indexing failed. The server may be missing its API key or "
-                                     "over its quota — please try again later.")
+            print(f"Indexing failed: {type(e).__name__}: {str(e)[:500]}")
+            if not os.getenv("GOOGLE_API_KEY"):
+                raise HTTPException(503, "Indexing failed: the server has no GOOGLE_API_KEY set.")
+            raise HTTPException(503, f"Indexing failed: {describe_llm_error(e)}.")
         with chat.lock:
             chat.document, chat.chunks, chat.chain = name, chunks, chain
     finally:
@@ -361,8 +362,8 @@ def send_message(req: MessageRequest, request: Request, chat_id: str = ChatId):
         try:
             result = chat.chain.ask(req.question, memory=chat.memory)
         except Exception as e:
-            print(f"Answering failed: {e}")
-            raise HTTPException(503, "The language model is unavailable right now. Please try again.")
+            print(f"Answering failed: {type(e).__name__}: {str(e)[:500]}")
+            raise HTTPException(503, f"Could not answer: {describe_llm_error(e)}.")
 
     return MessageResponse(
         chat_id=chat.id,

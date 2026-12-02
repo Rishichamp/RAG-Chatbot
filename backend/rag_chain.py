@@ -85,6 +85,23 @@ class ConversationMemory:
 # ─────────────────────────────────────────────────────────────
 
 LLM_CALL_DELAY = float(os.getenv("LLM_CALL_DELAY_SECONDS", "12"))
+GEMINI_MODEL   = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+
+
+def describe_llm_error(error: Exception) -> str:
+    """Short, key-free reason for a failed Gemini call, safe to show users."""
+    msg = str(error)
+    if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+        return ("the Gemini API quota is used up for now (429). Wait a minute, or set "
+                "GEMINI_MODEL to a model that has free quota on your key")
+    if "404" in msg or "NOT_FOUND" in msg or "not found" in msg.lower():
+        return f"the Gemini model '{GEMINI_MODEL}' was not found (404). Set GEMINI_MODEL to a model your key can use"
+    if any(t in msg for t in ("API_KEY_INVALID", "API key not valid", "UNAUTHENTICATED",
+                              "PERMISSION_DENIED", "401", "403")):
+        return "the Gemini API key is missing, invalid or not allowed to use this model (401/403)"
+    if "timeout" in msg.lower() or "timed out" in msg.lower():
+        return "Gemini did not answer in time. Please try again"
+    return f"unexpected error from Gemini ({type(error).__name__})"
 
 
 def call_llm_safe(llm, prompt: str, delay: float = LLM_CALL_DELAY) -> str:
@@ -126,7 +143,7 @@ class RAGChain:
         chunks: List[Document],
         vectorstore,
         domain: str = "the company knowledge base",
-        model: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+        model: str = GEMINI_MODEL,
         memory_window: int = 5,
         top_k: int = 3,
     ):
@@ -140,6 +157,10 @@ class RAGChain:
             model=model,
             google_api_key=os.getenv("GOOGLE_API_KEY"),
             temperature=0.1,
+            # call_llm_safe already waits and retries once on a rate limit;
+            # the library's own 6 silent retries made a failure take minutes.
+            max_retries=1,
+            timeout=60,
         )
 
     def _condense_question(self, question: str, memory: "ConversationMemory") -> str:

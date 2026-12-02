@@ -1,60 +1,77 @@
-# RAG Chatbot — Custom Domain ChatGPT
+# RAG Chatbot — Chat With Your Own Document
 
-A production-ready Retrieval-Augmented Generation (RAG) system
-that lets you chat with your own PDF documents using AI.
+A Retrieval-Augmented Generation (RAG) app: upload a PDF or TXT, ask questions in
+plain language, and get answers grounded **only** in that document, with page
+citations.
 
 **Live demo:** https://rag-chatbot-rishichamp.onrender.com  
 (free tier: the first visit after 15 idle minutes takes about a minute to wake up)
 
-## What It Does
+## How it works for a visitor
 
-Upload any PDF → Ask questions in natural language → Get grounded
-answers with source citations. No hallucination. No guessing.
+1. Open the app and click **+ New chat**.
+2. Upload **one** PDF or TXT file. The chat builds its own search index for that
+   file only.
+3. Ask questions. Answers come only from that document, with page citations.
+4. To use a different document, start a **new chat**. A chat that already has a
+   document refuses a second upload.
+
+Every visitor can do this, with no login. Each chat keeps its own document,
+index and conversation memory, separate from all other chats and visitors, and
+is reachable only by its random, unguessable chat id. Chats live in server
+memory: idle chats expire after `CHAT_TTL_MINUTES` (default 120) and everything
+resets when the server restarts.
 
 ## Tech Stack
 
 | Component | Technology |
 |-----------|-----------|
-| LLM | Google Gemini 2.5 Flash (free tier) |
-| Embeddings | Gemini Embedding-001 |
-| Vector Store | FAISS |
+| LLM | Google Gemini (model set by `GEMINI_MODEL`, default `gemini-3.8-flash`) |
+| Embeddings | Gemini `gemini-embedding-001` |
+| Vector Store | FAISS (one in-memory index per chat) |
 | Keyword Search | BM25 |
-| Framework | LangChain 0.3.x |
-| API Server | FastAPI |
-| Language | Python 3.13 |
+| Framework | LangChain (core 1.x, community 0.4) |
+| API Server + Web page | FastAPI |
+| Language | Python 3.11 |
+| Hosting | Render (free web service, `render.yaml`) |
 
 ## Architecture
 
-PDF Documents
-↓
-DocumentIngester (PyPDF + chunking)
-↓
-VectorStoreManager (Gemini embeddings → FAISS index)
-↓
-HybridRetriever (BM25 40% + FAISS 60% → RRF merge)
-↓
-RAGChain (memory + condensation + Gemini → grounded answer)
-↓
-FastAPI Server (REST endpoints)
+```
+Uploaded PDF / TXT (one per chat)
+  ↓
+DocumentIngester      (PyPDF, read in memory → overlapping chunks)
+  ↓
+FAISS index           (Gemini embeddings, built for this chat only)
+  ↓
+Hybrid retrieval      (BM25 40% + FAISS 60% → Reciprocal Rank Fusion)
+  ↓
+RAGChain              (chat memory + question condensation + Gemini → grounded answer)
+  ↓
+FastAPI server        (web chat page + REST endpoints)
+```
 
 ## Key Features
 
-- **Hybrid Search** — BM25 keyword + FAISS semantic via custom RRF
-- **Multi-turn Memory** — remembers last 5 conversation turns
+- **One document per chat** — isolated index and memory per chat, for any visitor
+- **Hybrid Search** — BM25 keyword + FAISS semantic search, merged with custom RRF
+- **Multi-turn Memory** — remembers the last 5 turns of each chat
 - **Question Condensation** — rewrites follow-ups as standalone questions
-- **Hallucination Prevention** — LLM constrained to document context only
-- **Source Citations** — every answer cites filename and page number
-- **Incremental Indexing** — add documents without full rebuild
-- **One document per chat** — every visitor can upload one document per chat; each chat has its own isolated index and memory
-- **Web app + REST API** — a built-in chat page served by FastAPI
+- **Hallucination Prevention** — the LLM may only use the document's context
+- **Source Citations** — every answer cites file name and page number
+- **Abuse limits** — file size, document length, uploads and questions per hour
+- **Clear errors** — quota, wrong model name or bad key are reported as such
 
-## Setup
+## Run it locally
 
-### 1. Clone and create virtual environment
+The same code and the same settings run locally and on Render. Locally they come
+from a `.env` file; on Render from the service's **Environment** tab.
+
+### 1. Clone and create a virtual environment (Python 3.11)
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/rag_chatbot.git
-cd rag_chatbot
+git clone https://github.com/Rishichamp/RAG-Chatbot.git
+cd RAG-Chatbot
 python -m venv venv
 # Windows:
 venv\Scripts\activate
@@ -68,56 +85,74 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 3. Set up API key
-
-Create a `.env` file in the root folder:
-GOOGLE_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3.8-flash
-Get a free key at: https://aistudio.google.com/api-keys
-
-### 4. Add your documents
-
-Place PDF or TXT files in `data/sample_docs/`
-
-### 5. Build the vector index
+### 3. Add your API key
 
 ```bash
-python backend/vectorstore.py
+# Windows:
+copy .env.example .env
+# Mac/Linux:
+cp .env.example .env
 ```
 
-### 6. Start chatting
+Open `.env` and set `GOOGLE_API_KEY=` to your key (free at
+https://aistudio.google.com/api-keys). `.env` is git-ignored: never commit it.
 
-**Terminal chat:**
+Optional check that everything is installed and the key works:
 
 ```bash
-python backend/chat_cli.py
+python backend/test_setup.py
 ```
 
-**Web app + API server:**
+### 4. Start the web app
+
+Run this from the project folder (the same command Render uses, with a fixed port):
 
 ```bash
 uvicorn backend.server:app --reload --port 8000
 ```
-Then open http://localhost:8000 for the chat page, or http://localhost:8000/docs
-for interactive API docs. (The web app does not need step 5: each chat
-indexes its own uploaded document.)
 
-## One document per chat (web app)
+Open http://localhost:8000 for the chat page, or http://localhost:8000/docs for
+the interactive API docs.
 
-Open the server's home page (`/`) in a browser:
+### Optional: terminal chat over the sample handbook
 
-1. Click **+ New chat**.
-2. Upload **one** PDF or TXT file. The chat builds its own BM25 + FAISS index
-   for that file only.
-3. Ask questions. Answers come only from that document, with page citations.
-4. To use a different document, start a **new chat**. A chat that already has
-   a document refuses a second upload.
+The terminal chat answers from the documents in `data/sample_docs/` (a sample
+company handbook is included). Build its index once, then chat:
 
-Every visitor can do this. Each chat keeps its own document, index and
-conversation memory, separate from all other chats and visitors, and is only
-reachable by its random, unguessable chat id. Chats live in server memory:
-idle chats expire after `CHAT_TTL_MINUTES` (default 120) and everything resets
-when the server restarts.
+```bash
+python backend/vectorstore.py
+python backend/chat_cli.py
+```
+
+## Deploy on Render (free)
+
+`render.yaml` is a Render Blueprint, so Render reads all settings from it.
+
+1. In the Render dashboard: **New → Blueprint** → pick this repo → **Connect**.
+2. When asked, paste your key into **GOOGLE_API_KEY** (only there — never in a
+   file or a commit).
+3. Click **Apply** and wait until the service shows **Live**.
+
+Render runs `pip install -r requirements.txt` and then
+`uvicorn backend.server:app --host 0.0.0.0 --port $PORT`. Every push to `main`
+redeploys automatically. To change a setting such as `GEMINI_MODEL`, edit it in
+the service's **Environment** tab and redeploy.
+
+## Settings (environment variables)
+
+Set them in `.env` locally, or in Render's **Environment** tab.
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `GOOGLE_API_KEY` | — (required) | Gemini API key |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Chat model; choose one with free quota on your key |
+| `LLM_CALL_DELAY_SECONDS` | 12 (Render: 4) | Pause before each Gemini call (free-tier rate limit) |
+| `MAX_UPLOAD_MB` | 10 | Largest file accepted |
+| `MAX_CHUNKS_PER_DOCUMENT` | 200 | Longest document accepted (≈ 65 pages) |
+| `MAX_CHATS` | 100 | Chats kept at once (oldest dropped first) |
+| `CHAT_TTL_MINUTES` | 120 | Idle chats expire after this |
+| `UPLOADS_PER_HOUR_PER_IP` | 10 | Uploads per visitor address per hour |
+| `MESSAGES_PER_HOUR_PER_IP` | 60 | Questions per visitor address per hour |
 
 ## API Endpoints
 
@@ -125,31 +160,21 @@ when the server restarts.
 |--------|----------|-------------|
 | GET | `/` | Web chat page |
 | GET | `/health` | Health check |
-| GET | `/status` | Limits and number of active chats |
+| GET | `/status` | Limits, active chats, and whether an API key is set |
 | POST | `/chats` | Start a new chat → `{"chat_id": "..."}` |
 | GET | `/chats/{chat_id}` | Chat info: document name and history |
 | POST | `/chats/{chat_id}/document` | Upload the chat's one PDF/TXT (409 if it already has one) |
 | POST | `/chats/{chat_id}/messages` | Ask: `{"question": "..."}` (409 until a document is uploaded) |
 | DELETE | `/chats/{chat_id}` | Delete a chat and its index |
 
-### Limits (environment variables)
+## Troubleshooting
 
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `MAX_UPLOAD_MB` | 10 | Largest file accepted |
-| `MAX_CHUNKS_PER_DOCUMENT` | 200 | Longest document accepted (≈ 65 pages) |
-| `MAX_CHATS` | 100 | Chats kept at once (oldest dropped first) |
-| `CHAT_TTL_MINUTES` | 120 | Idle chats expire after this |
-| `UPLOADS_PER_HOUR_PER_IP` | 10 | Uploads per visitor address per hour |
-| `MESSAGES_PER_HOUR_PER_IP` | 60 | Questions per visitor address per hour |
-| `LLM_CALL_DELAY_SECONDS` | 12 | Pause before each Gemini call (free-tier rate limit) |
-
-## Deploy on Render (free)
-
-`render.yaml` is a Render Blueprint. In the Render dashboard: **New → Blueprint**
-→ pick this repo → enter `GOOGLE_API_KEY` when asked → **Apply**. The key lives
-only in Render's environment settings; `.env` is git-ignored and must never be
-committed.
+| Message | Fix |
+|---------|-----|
+| `quota is used up (429)` | Wait a minute, or set `GEMINI_MODEL` to a model with free quota (AI Studio → Usage / rate limits) |
+| `model ... was not found (404)` | Set `GEMINI_MODEL` to a model name listed in AI Studio |
+| `API key is missing, invalid ... (401/403)` | Create a new key and update `GOOGLE_API_KEY` (`.env` locally, Environment tab on Render) |
+| First page load takes ~1 minute on Render | Normal on the free tier: the service was asleep |
 
 ## Tests
 
@@ -158,30 +183,35 @@ pip install pytest httpx
 python -m pytest -q tests
 ```
 
-The tests replace the Gemini pipeline with fakes, so no API key is needed.
+The tests replace Gemini with fakes, so no API key is needed. GitHub Actions runs
+them on every push.
 
 ## Project Structure
 
-rag_chatbot/
+```
+RAG-Chatbot/
 ├── backend/
-│   ├── ingester.py          # PDF loading and chunking
-│   ├── vectorstore.py       # FAISS index management
-│   ├── retriever.py         # BM25 + FAISS hybrid search
-│   ├── rag_chain.py         # RAG pipeline + memory
 │   ├── server.py            # FastAPI server: one document per chat
 │   ├── static/index.html    # Web chat page
-│   ├── chat_cli.py          # Interactive terminal chat
-│   └── create_sample_pdf.py # Sample data generator
-├── data/sample_docs/        # Your documents go here
-├── faiss_index/             # Auto-generated vector index
-├── .env                     # API keys (never commit)
-├── .gitignore
-├── render.yaml            # Render deploy blueprint
+│   ├── ingester.py          # PDF/TXT loading and chunking
+│   ├── vectorstore.py       # FAISS index (Gemini embeddings)
+│   ├── retriever.py         # BM25 + FAISS hybrid search (RRF)
+│   ├── rag_chain.py         # RAG pipeline, memory, error messages
+│   ├── chat_cli.py          # Terminal chat over data/sample_docs
+│   ├── test_setup.py        # Environment and API key check
+│   └── create_sample_pdf.py # Sample handbook generator
+├── data/sample_docs/        # Sample document for the terminal chat
+├── tests/                   # API tests (no API key needed)
+├── .env.example             # Settings template → copy to .env
+├── render.yaml              # Render deploy blueprint
 ├── requirements.txt
 └── README.md
+```
 
-## Resume Keywords
+## Author
 
-RAG, LangChain, FAISS, BM25, Hybrid Search, Reciprocal Rank Fusion,
-Vector Embeddings, Semantic Search, FastAPI, Gemini API, NLP,
-LLM, Retrieval-Augmented Generation, Python, REST API
+**Rishi Singh** — [GitHub](https://github.com/Rishichamp)
+
+## License
+
+MIT — see `LICENSE`.
