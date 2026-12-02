@@ -14,7 +14,7 @@ services:
       - key: GOOGLE_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-3.8-flash
+        value: gemini-3.5-flash-lite
       # Pause before each Gemini call (free tier: a few requests per minute).
       - key: LLM_CALL_DELAY_SECONDS
         value: "4"

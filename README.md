@@ -26,7 +26,7 @@ resets when the server restarts.
 
 | Component | Technology |
 |-----------|-----------|
-| LLM | Google Gemini (model set by `GEMINI_MODEL`, default `gemini-3.8-flash`) |
+| LLM | Google Gemini (model set by `GEMINI_MODEL`, default `gemini-3.5-flash-lite`) |
 | Embeddings | Gemini `gemini-embedding-001` |
 | Vector Store | FAISS (one in-memory index per chat) |
 | Keyword Search | BM25 |
@@ -145,7 +145,7 @@ Set them in `.env` locally, or in Render's **Environment** tab.
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `GOOGLE_API_KEY` | — (required) | Gemini API key |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | Chat model; choose one with free quota on your key |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Chat model. Flash Lite has the largest free quota (15 requests/min, 500/day per project) |
 | `LLM_CALL_DELAY_SECONDS` | 12 (Render: 4) | Pause before each Gemini call (free-tier rate limit) |
 | `MAX_UPLOAD_MB` | 10 | Largest file accepted |
 | `MAX_CHUNKS_PER_DOCUMENT` | 200 | Longest document accepted (≈ 65 pages) |
@@ -171,7 +171,7 @@ Set them in `.env` locally, or in Render's **Environment** tab.
 
 | Message | Fix |
 |---------|-----|
-| `quota is used up (429)` | Wait a minute, or set `GEMINI_MODEL` to a model with free quota (AI Studio → Usage / rate limits) |
+| `quota is used up (429)` | Free quota is shared by **all keys in the same Google project**. Wait a minute, give this app its own project/key, or pick a model with spare quota (AI Studio → Rate Limit) |
 | `model ... was not found (404)` | Set `GEMINI_MODEL` to a model name listed in AI Studio |
 | `API key is missing, invalid ... (401/403)` | Create a new key and update `GOOGLE_API_KEY` (`.env` locally, Environment tab on Render) |
 | First page load takes ~1 minute on Render | Normal on the free tier: the service was asleep |

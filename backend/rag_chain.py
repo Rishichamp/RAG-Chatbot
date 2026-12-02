@@ -85,7 +85,7 @@ class ConversationMemory:
 # ─────────────────────────────────────────────────────────────
 
 LLM_CALL_DELAY = float(os.getenv("LLM_CALL_DELAY_SECONDS", "12"))
-GEMINI_MODEL   = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+GEMINI_MODEL   = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 
 def describe_llm_error(error: Exception) -> str:
